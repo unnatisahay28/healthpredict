@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HealthPredict</title>
+<style>
+body{margin:0;font-family:Arial,sans-serif;background:#f4f7fb;color:#2c3e50}
+header{background:#2c3e50;color:#fff;padding:1rem;display:flex;justify-content:space-between;flex-wrap:wrap}
+main{max-width:52rem;margin:auto;padding:1rem}
+section{background:#fff;border-radius:10px;padding:1.25rem;margin-bottom:1rem;overflow-x:auto}
+input,button{font:inherit;padding:.6rem;margin:.25rem 0;border-radius:5px;border:1px solid #ccc}
+input:not([type=checkbox]){width:100%;box-sizing:border-box}
+button{background:#2c7be5;color:#fff;border:0;cursor:pointer}
+.row{display:flex;gap:1rem;flex-wrap:wrap}.row>div{flex:1;min-width:8rem;background:#e6f2ff;padding:1rem;border-radius:8px}
+td,th{text-align:left;padding:.4rem 1rem .4rem 0}label{margin-right:1rem}
+</style></head><body>
+<header><strong>HealthPredict</strong><span id="who"></span></header>
+<main>
+<p><b>Student project, not medical advice.</b> Results come from a few fixed symptom rules. For chest pain or an emergency, call emergency services now.</p>
+<p id="mode"></p><p id="msg" role="status"></p>
+<section id="authBox">
+<h2>Log in or register</h2>
+<form id="auth">
+<input name="name" placeholder="Full name (to register)" autocomplete="name">
+<input name="email" type="email" placeholder="Email" required>
+<input name="password" type="password" placeholder="Password (6+ characters)" minlength="6" required>
+<button value="login">Log in</button> <button value="register">Register</button>
+</form></section>
+<div id="app" hidden>
+<div class="row" id="stats"></div>
+<section><h2>Symptoms</h2><form id="symptoms">
+<label><input type="checkbox" name="fever"> Fever</label><label><input type="checkbox" name="cough"> Cough</label><label><input type="checkbox" name="headache"> Headache</label><label><input type="checkbox" name="chestPain"> Chest pain</label>
+<p><button>Check symptoms</button></p></form><h3 id="result"></h3></section>
+<section><h2>Vitals</h2><form id="vitals">
+<input name="heartRate" type="number" min="1" placeholder="Heart rate (bpm)" required>
+<input name="bp" type="number" min="1" placeholder="Systolic blood pressure (mmHg)" required>
+<input name="temp" type="number" min="1" step="0.1" placeholder="Temperature (°C)" required>
+<button>Save vitals</button></form></section>
+<section><h2>History</h2><table id="history"></table></section>
+<button id="logout">Log out</button>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);let demo=false,demoName=null;
+function rules(d){if(d.fever&&d.cough)return{disease:'Flu',risk:'Medium'};if(d.chestPain)return{disease:'Heart Risk',risk:'High'};if(d.headache)return{disease:'Migraine',risk:'Low'};return{disease:'Normal',risk:'Low'}}
+const saved=()=>{try{return JSON.parse(localStorage.getItem('hp'))||[]}catch{return[]}};
+// Demo mode (no backend, e.g. GitHub Pages): data stays in this browser; passwords are not stored
+function local(path,b){
+if(path==='me')return{name:demoName};
+if(path==='register'||path==='login'){demoName=b.name||'Demo user';return{name:demoName}}
+if(path==='logout'){demoName=null;return{}}
+if(!b)return saved();
+const r={...(b.type==='vitals'?b:{type:'symptoms',...rules(b)}),date:new Date().toISOString()};
+try{localStorage.setItem('hp',JSON.stringify([...saved(),r]))}catch{}return r}
+async function api(path,body){
+if(demo)return local(path,body);
+const res=await fetch('api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+const data=await res.json();if(!res.ok)throw Error(data.error);return data}
+const el=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e};
+async function show(name){
+$('authBox').hidden=!!name;$('app').hidden=!name;$('who').textContent=name?'Hello, '+name:'';
+if(!name)return;
+const all=await api('records'),s=all.filter(r=>r.type!=='vitals'),v=all.filter(r=>r.type==='vitals').pop();
+const count={};s.forEach(r=>count[r.disease]=(count[r.disease]||0)+1);
+const label=d=>d==='Normal'?'No rule matched':d;
+const top=Object.keys(count).sort((a,b)=>count[b]-count[a])[0];
+$('stats').replaceChildren(...[['Heart rate',v?v.heartRate+' bpm':'--'],['Blood pressure',v?v.bp+' mmHg':'--'],['Temperature',v?v.temp+' °C':'--'],['Most common result',top?label(top):'--'],['High-risk results',s.filter(r=>r.risk==='High').length]].map(([k,x])=>{const d=el('div',k);d.append(el('h3',x));return d}));
+$('history').replaceChildren(...all.slice().reverse().map(r=>{const tr=el('tr','');tr.append(el('td',new Date(r.date).toLocaleString()),el('td',r.type==='vitals'?`${r.heartRate} bpm, ${r.bp} mmHg, ${r.temp} °C`:`${label(r.disease)} (${r.risk} risk)`));return tr}))}
+const run=fn=>async e=>{e.preventDefault();$('msg').textContent='';try{await fn(e)}catch(err){$('msg').textContent=err.message||'Request failed'}};
+$('auth').onsubmit=run(async e=>{const u=await api(e.submitter.value,Object.fromEntries(new FormData(e.target)));e.target.reset();await show(u.name)});
+$('symptoms').onsubmit=run(async e=>{const f=new FormData(e.target),r=await api('records',Object.fromEntries(['fever','cough','headache','chestPain'].map(k=>[k,f.has(k)])));
+$('result').textContent=(r.disease==='Normal'?'No rule matched. This does not mean you are well; see a doctor if you feel unwell.':`${r.disease}: ${r.risk} risk`)+(f.has('chestPain')?' Chest pain can be an emergency: call emergency services now.':'');await show($('who').textContent.slice(7))});
+$('vitals').onsubmit=run(async e=>{await api('records',{type:'vitals',...Object.fromEntries(new FormData(e.target))});e.target.reset();await show($('who').textContent.slice(7))});
+$('logout').onclick=run(async()=>{await api('logout',{});$('result').textContent='';await show(null)});
+(async()=>{let me;try{me=await api('me')}catch{demo=true;me={name:null};$('mode').textContent='Demo mode: no server. Any email works, data stays in this browser. Do not enter a real password.'}await show(me.name)})();
+</script></body></html>
